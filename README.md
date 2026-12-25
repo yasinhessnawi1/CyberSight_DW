@@ -1,217 +1,113 @@
-# CyberSight DW
+<div align="center">
 
-**A Multi-Backend Data Warehouse for Cybersecurity Threat Intelligence**
+<p>
+<picture>
+  <source media="(prefers-color-scheme:dark)" srcset="assets/readme/wordmark-dark.svg">
+  <img src="assets/readme/wordmark-light.svg" width="480" alt="CyberSight DW">
+</picture>
+</p>
 
-IKT553 Intelligent Database Management — Data Warehousing Strategies
+**The same 2.1 million network records in three kinds of database,<br>to see what each one is good at when you look for attacks.**
 
----
+[How it works](#how-it-works) · [What came out](#what-came-out) · [Limits](#limits) · [Run it](#run-it) · [Report](csdw_1.pdf)
 
-## Overview
+<img src="assets/readme/dashboard.png" width="760" alt="The overview page of the dashboard: 2,099,971 events, 517,410 attacks, an attack rate of 24.64 per cent, and two charts of attacks by category.">
 
-CyberSight DW ingests the CICIDS 2017 network intrusion dataset (~2.8M records) through a Kafka pipeline and writes simultaneously to three interchangeable database backends:
+<sub>The overview page of the dashboard after a full load.</sub>
 
-- **PostgreSQL** — Relational star schema with pre-aggregated summary tables
-- **MongoDB** — Denormalized document store with embedded sub-documents
-- **Neo4j** — Graph database modelling IP-to-IP attack relationships
+</div>
 
-A unified **Streamlit dashboard** provides a sidebar-driven analytics UI (KPI + charts + backend benchmarks), and a small **FastAPI** service exposes log tailing and Kafka Dead-Letter-Queue browsing for operational visibility.
+## What it is
 
-This stack is tuned for **Mac usage (including Apple Silicon)** by avoiding amd64-only images and keeping Java heap sizes conservative to reduce Docker Desktop memory pressure.
+CyberSight DW is a data warehouse for network traffic. It loads [CICIDS 2017](https://huggingface.co/datasets/vishwa132/CICIDS-2017), a public set of recorded traffic with labelled attacks, and answers twelve questions a security analyst could ask, such as which attacks peak when, and which attackers behave alike.
 
-## Architecture
+Every record goes to PostgreSQL, MongoDB and Neo4j, so the same questions can be put to a relational, a document and a graph database. Yasin Hessnawi built it alone for the course IKT553 Intelligent Database Management at the University of Agder in spring 2026.
 
-```
-                    ┌───────────────────────────────────────┐
-                    │          Streamlit Dashboard :8501     │
-                    │  Analytics UI (sidebar pages + charts) │
-                    └──────────────┬────────────────────────┘
-                                   │ HTTP
-                           ┌───────▼────────┐
-                           │  API Service   │
-                           │  (FastAPI)     │
-                           │   :8000        │
-                           │  /logs, /dlq   │
-                           └───────┬────────┘
-                                   │ Kafka (DLQ) / volumes (logs)
-                    ┌──────────────▼────────────────────────┐
-                    │                 Kafka                 │
-                    │                :9092                  │
-                    └──────────────┬────────────────────────┘
-                                   │
-                    ┌──────────────▼────────────────────────┐
-                    │               Consumer                │
-                    │   (writes to PostgreSQL/MongoDB/Neo4j) │
-                    └──────────┬──────────┬──────────┬──────┘
-                               │          │          │
-                           ┌───▼───┐  ┌───▼───┐  ┌───▼───┐
-                           │  PG   │  │ Mongo │  │ Neo4j │
-                           │ :5433 │  │:27018 │  │ :7688 │
-                           └───────┘  └───────┘  └───────┘
-                                   ▲
-                                   │ (queries + real-time views)
-                            ┌──────┴───────┐
-                            │   ksqlDB     │
-                            │   :8088      │
-                            └──────────────┘
+## How it works
 
-                    Producer (ETL) reads CSVs from `etl_data` volume
-                    and pushes events to Kafka (bulk or replay mode).
-```
+<p>
+<picture>
+  <source media="(max-width:640px) and (prefers-color-scheme:dark)" srcset="assets/readme/flow-phone-dark.svg">
+  <source media="(max-width:640px) and (prefers-color-scheme:light)" srcset="assets/readme/flow-phone-light.svg">
+  <source media="(prefers-color-scheme:dark)" srcset="assets/readme/flow-dark.svg">
+  <img src="assets/readme/flow-light.svg" width="100%" alt="Records are cleaned, sent through Kafka and written by one consumer to PostgreSQL, MongoDB and Neo4j. A dashboard reads all three.">
+</picture>
+</p>
 
-The producer streams cleaned events into Kafka. The consumer writes batches to PostgreSQL/MongoDB/Neo4j simultaneously, with Neo4j writes offloaded to a background thread. The dashboard reads from PostgreSQL and ksqlDB (materialized views) and can benchmark query latency across backends.
+- **Messages that fail** go to a separate queue, and the dashboard has a page for them.
+- **Neo4j is the slowest to write**, so a background thread handles it and the other two do not wait.
+- **ksqlDB** keeps live tables of the stream, with one-minute and five-minute windows.
 
-## Prerequisites
+## What came out
 
-- **Docker** and **Docker Compose** (v2.x)
-- ~4 GB free disk space
-- ~8 GB RAM recommended
-- Python 3 (for `download_data.py`)
-- CICIDS 2017 CSV files inside the external Docker volume `cybersightdw_etl_data` (see Dataset Setup below)
+### A complete load
 
-## Dataset Setup
+All 2,099,971 records arrived in both PostgreSQL and MongoDB. None were dropped and none failed. The logged run took 1 hour and 42 minutes.
 
-You have two options:
+<p>
+<picture>
+  <source media="(max-width:640px) and (prefers-color-scheme:dark)" srcset="assets/readme/attacks-phone-dark.svg">
+  <source media="(max-width:640px) and (prefers-color-scheme:light)" srcset="assets/readme/attacks-phone-light.svg">
+  <source media="(prefers-color-scheme:dark)" srcset="assets/readme/attacks-dark.svg">
+  <img src="assets/readme/attacks-light.svg" width="100%" alt="Records by kind of attack. DoS 177,510, port scans 159,066, DDoS 95,144, infiltration 71,848, brute force 6,972, botnet 4,803, web attacks 2,056, Heartbleed 11.">
+</picture>
+</p>
 
-### Option A (recommended): Download + populate the Docker volume automatically
+### Each database wins at something else
 
-Run:
+These are the seven questions that all three databases answer in full.
+
+<p>
+<picture>
+  <source media="(max-width:640px) and (prefers-color-scheme:dark)" srcset="assets/readme/times-phone-dark.svg">
+  <source media="(max-width:640px) and (prefers-color-scheme:light)" srcset="assets/readme/times-phone-light.svg">
+  <source media="(prefers-color-scheme:dark)" srcset="assets/readme/times-dark.svg">
+  <img src="assets/readme/times-light.svg" width="100%" alt="Query times. Neo4j is fastest on six of seven questions, PostgreSQL on the botnet timeline. MongoDB is slowest on six.">
+</picture>
+</p>
+
+- **PostgreSQL** is the best all-rounder. The chart shows it reading the full table, and with its summary tables most dashboard pages answer in under a second.
+- **MongoDB** returns everything about one event in a single read. Its documents take about three times the space, which makes full scans slow.
+- **Neo4j** looks fastest because the counting was done when the data was written. It keeps no single events, so it cannot give the average duration of an attack. It is the only one here that finds pairs of attackers with the same methods.
+
+## Limits
+
+- **Countries are simulated.** The addresses in the data are synthetic, so the map shows that the pipeline works and nothing about the real world.
+- **Hours are reconstructed.** The files give the day, and the time of day is spread evenly over working hours.
+- The times are from one run on one computer. They compare designs more than products.
+- The dashboard has no login and the databases use default passwords, so keep it on your own machine.
+
+## Run it
+
+You need Docker with Compose, Python 3, about 4 GB of disk and 8 GB of memory. It also runs on Apple silicon.
 
 ```bash
 python3 download_data.py --docker-volume
-```
-
-This will:
-
-- Download the 5 CICIDS 2017 CSV files into `./data/cicids2017/`
-- Create the external Docker volume `cybersightdw_etl_data` (if missing)
-- Copy the CSVs into the volume at `/data/cicids2017/` so the producer can read them
-
-### Option B: Manual volume setup
-
-1. Download (or place) the CSVs into `./data/cicids2017/` (see `download_data.py`)
-2. Create the external Docker volume and copy data into it:
-
-```bash
-docker volume create cybersightdw_etl_data
-
-docker run --rm \
-  -v cybersightdw_etl_data:/data \
-  -v ./data/cicids2017:/src \
-  alpine sh -c "mkdir -p /data/cicids2017 && cp /src/*.csv /data/cicids2017/"
-```
-
-## Quick Start
-
-```bash
-# 1. Build and start all services
 docker compose up --build
-
-# 2. Open the dashboard
-#    http://localhost:8501
 ```
 
-## Services
+The first command downloads the five data files and puts them in a Docker volume. Then open the dashboard at `http://localhost:8501`. It fills up while the data loads.
 
+`docker compose down` stops everything and keeps the data. Add `-v` to delete the data as well.
 
-| Service    | Port  | Description                  |
-| ---------- | ----- | ---------------------------- |
-| Dashboard  | 8501  | Streamlit web interface      |
-| API        | 8000  | FastAPI logs + DLQ endpoints |
-| PostgreSQL | 5433  | Relational data warehouse    |
-| MongoDB    | 27018 | Document store               |
-| Neo4j      | 7475  | Graph browser (HTTP)         |
-| Neo4j Bolt | 7688  | Graph queries                |
-| Kafka      | 9092  | Event streaming              |
-| ksqlDB     | 8088  | Stream processing            |
-| Zookeeper  | 2181  | Kafka coordination           |
+| Service | Address |
+| --- | --- |
+| Dashboard | `localhost:8501` |
+| Logs and failed messages (API) | `localhost:8000` |
+| PostgreSQL | `localhost:5433` |
+| MongoDB | `localhost:27018` |
+| Neo4j browser | `localhost:7475` |
+| ksqlDB | `localhost:8088` |
 
+To run the Python parts without Docker, see `./run_local.sh --help`.
 
-## Dashboard Pages
+## Where things are
 
-1. **Overview** — KPI cards, attack category charts, protocol breakdown, plus ksqlDB real-time tables
-2. **Threat Profiling** — Top attacking IPs, severity breakdown, duration profile, targeted ports
-3. **Time Analysis** — Day-of-week heatmap, time-of-day distribution, weekly trend, weekend vs weekday
-4. **Geo Analysis** — Country choropleth + top countries
-5. **Network Graph** — Neo4j co-attacker relationships + simple network visualization
-6. **Backend Comparison** — Run queries Q1–Q12 and compare execution time across backends (single query or full benchmark)
-7. **Backend Logs** — View merged logs from `producer` / `consumer` / `dashboard`
-8. **Dead Letter Queue** — Browse messages that failed ingestion (Kafka DLQ topic)
-
-## Dashboard Screenshots (PDF)
-
-- [Overview](screenshots/CyberSight%20DW_1.pdf)
-- [Threat Profiling](screenshots/CyberSight%20DW_2.pdf)
-- [Time Analysis](screenshots/CyberSight%20DW_3.pdf)
-- [Geo Analysis](screenshots/CyberSight%20DW_4.pdf)
-- [Network Graph](screenshots/CyberSight%20DW_5.pdf)
-- [Backend Comparison](screenshots/CyberSight%20DW_6.pdf)
-- [Backend Logs](screenshots/CyberSight%20DW_7.pdf)
-- [Dead Letter Queue](screenshots/CyberSight%20DW_8.pdf)
-
-## Project Structure
-
-```
-cybersight-dw/
-├── docker-compose.yml
-├── README.md
-├── PRD.md
-├── data/cicids2017/              ← CICIDS CSV files (not in git)
-├── sql/
-│   ├── init.sql                  ← Schema DDL
-│   ├── seed_data.sql             ← Dimension seed data
-│   ├── batch_hourly.sql          ← Batch job: hourly summary
-│   ├── batch_sources.sql         ← Batch job: top sources
-│   └── queries/Q1-Q12           ← Decision support queries
-├── etl/
-│   ├── Dockerfile.producer       ← Producer image
-│   ├── Dockerfile.consumer       ← Consumer image
-│   ├── requirements.txt
-│   ├── producer.py               ← Kafka producer core logic
-│   ├── consumer.py               ← Multi-backend Kafka consumer
-│   ├── mongo_writer.py           ← MongoDB batch writer
-│   ├── neo4j_writer.py           ← Neo4j incremental graph writer
-│   ├── clean.py                  ← Shared cleaning functions
-│   └── geo_lookup.py             ← IP → country mapping
-├── dashboard/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   ├── app.py                    ← Streamlit main app (sidebar pages)
-│   └── connectors/
-│       ├── postgres.py
-│       ├── mongodb.py
-│       ├── neo4j.py
-│       └── ksqldb.py
-├── api/
-│   ├── Dockerfile
-│   └── main.py                   ← FastAPI: logs + DLQ endpoints
-└── notebooks/
-    └── exploration.ipynb         ← EDA notebook
-```
-
-## Environment Variables
-
-All services use environment variables (configured in `docker-compose.yml`):
-
-
-| Variable        | Default                            | Used By             |
-| --------------- | ---------------------------------- | ------------------- |
-| KAFKA_BOOTSTRAP | kafka:9092                         | Producer, Consumer  |
-| PG_HOST         | postgres                           | Consumer, Dashboard |
-| PG_DB           | cybersight                         | Consumer, Dashboard |
-| MONGO_URI       | mongodb://mongodb:27017            | Consumer, Dashboard |
-| NEO4J_URI       | bolt://neo4j:7687                  | Consumer, Dashboard |
-| DATA_DIR        | /data/cicids2017/                  | Producer            |
-| BATCH_SIZE      | 1000                               | Consumer            |
-| API_URL         | [http://api:8000](http://api:8000) | Dashboard           |
-
-
-## Stopping
-
-```bash
-docker compose down          # Stop services, keep data
-docker compose down -v       # Stop services and delete all data volumes
-```
-
-## Author
-
-Yasin — IKT553, March 2026
+| Path | Content |
+| --- | --- |
+| `etl` | Cleaning, the Kafka producer and consumer, and the database writers |
+| `sql` | The star schema, the batch jobs and the twelve questions |
+| `dashboard` | The Streamlit dashboard and one connector for each database |
+| `api` | Logs and failed messages |
+| `tests` | Tests of the cleaning, the mappings and the writers |
+| `screenshots` | Every page of the dashboard, as PDF |
